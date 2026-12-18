@@ -1,0 +1,46 @@
+name: Build OneiOS APK
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      GH_PACKAGES_USER: ${{ github.actor }}
+      GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - name: Generate Dummy Release Keystore
+        run: |
+          mkdir -p ~/.oneos-release
+          keytool -genkey -v -keystore ~/.oneos-release/release.jks -alias oneos -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=OneOS,O=OneOS,C=US"
+          cat << 'KEYS' > ~/.oneos-release/keystore.properties
+          storeFile=/home/runner/.oneos-release/release.jks
+          storePassword=android
+          keyAlias=oneos
+          keyPassword=android
+          KEYS
+      - name: Accept Android SDK Licenses
+        run: |
+          mkdir -p "$ANDROID_HOME/licenses"
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+      - name: Build Guest APK
+        run: |
+          chmod +x scripts/build-guest-manager.sh app-android/gradlew
+          bash scripts/build-guest-manager.sh
+      - name: Build Full S25/S24 Debug APK
+        working-directory: app-android
+        run: |
+          ./gradlew assembleFullDebug -Poneos.series=s25 -Poneos.a17OnA16=false --no-daemon --stacktrace
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: OneiOS-S24-APK
+          path: app-android/app/build/outputs/apk/full/debug/*.apk
