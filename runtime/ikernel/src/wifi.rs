@@ -1395,7 +1395,25 @@ pub(crate) fn link_state(fallback: impl FnOnce() -> WifiState) -> WifiState {
     state_inner(|_| false, fallback)
 }
 
+static TRACED: AtomicU64 = AtomicU64::new(0);
+
+/// Diagnostic for macOS listing no network: what each program asks and what it gets back.
 fn request_get(ty: i32, capacity: usize, fallback: impl FnOnce() -> WifiState) -> Answer {
+    let answer = request_get_inner(ty, capacity, fallback);
+    if TRACED.fetch_add(1, Ordering::Relaxed) < 600 {
+        let result = match &answer {
+            Answer::Out(b) | Answer::Bytes(b) => b.len() as c_int,
+            Answer::Err(e) => -*e,
+            Answer::Value(v) => *v as c_int,
+        };
+        // SAFETY: getpid has no precondition.
+        let pid = unsafe { libc::getpid() };
+        logf!("ikernel: wifi: trace pid=%d req=%d cap=%d -> %d", pid, ty, capacity as c_int, result);
+    }
+    answer
+}
+
+fn request_get_inner(ty: i32, capacity: usize, fallback: impl FnOnce() -> WifiState) -> Answer {
     if ty == IOC_DEAUTH {
         // GET 29 is a read, even before the first association. apple80211_deauth_data
         // contains a version, a reason, a six-byte peer address and two pad bytes.
