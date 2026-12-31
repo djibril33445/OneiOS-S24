@@ -71,7 +71,7 @@ pub fn tap(x: f32, y: f32, out: &mut Vec<u8>) -> bool {
         return false;
     }
     let open = OPEN.load(Relaxed);
-    let inside = |r: &[f32; 4]| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3];
+    let inside = |r: &[f32; 4]| (r[0]..r[0] + r[2]).contains(&x) && (r[1]..r[1] + r[3]).contains(&y);
     let Some((_, (_, usage, _))) = keys().into_iter().find(|(r, _)| inside(r)) else {
         return false;
     };
@@ -184,7 +184,7 @@ impl Canvas<'_> {
         let y0 = (y.max(0.0) as usize).min(self.h);
         let y1 = ((y + rh).max(0.0) as usize).min(self.h);
         for row in y0..y1 {
-            self.px[row * self.pitch + x0..row * self.pitch + x1].fill(0xff00_0000 | grey * 0x01_0101);
+            self.px[row * self.pitch + x0..row * self.pitch + x1].fill(0xff00_0000 | (grey * 0x01_0101));
         }
     }
 
@@ -222,7 +222,7 @@ fn sync(fd: RawFd, flags: u64) {
 pub fn paint(dmabuf: RawFd, fence: Option<RawFd>, w: u32, h: u32, stride: u32, offset: u32) {
     let rotate = ROTATE.load(Relaxed);
     let (w, h, stride, offset) = (w as usize, h as usize, stride as usize, offset as usize);
-    if rotate == u32::MAX || stride < w * 4 || stride % 4 != 0 || offset % 4 != 0 {
+    if rotate == u32::MAX || stride < w * 4 || !stride.is_multiple_of(4) || !offset.is_multiple_of(4) {
         return;
     }
     if let Some(fd) = fence {
