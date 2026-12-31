@@ -39,8 +39,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail, Context, Result};
 
 use crate::{
-    nac_fetch, ACTIVATION_DYLIB, AOSKIT_REL, AOSKIT_SHA256, APPLEID_DYLIB, APPLE_ACCOUNT_REL, ASSET_NAMES,
-    FAIRPLAY_DYLIB, LOCATION_DYLIB, MESCAL_DYLIB, SAPD_ASSETS_DIR, SAPD_DAEMON, STORE_DYLIB,
+    fairplay_fetch, nac_fetch, ACTIVATION_DYLIB, AOSKIT_REL, AOSKIT_SHA256, APPLEID_DYLIB, APPLE_ACCOUNT_REL,
+    ASSET_NAMES, FAIRPLAYD_REL, FAIRPLAY_DYLIB, FAIRPLAY_KEXT_REL, LOCATION_DYLIB, MESCAL_DYLIB, SAPD_ASSETS_DIR,
+    SAPD_DAEMON, STORE_DYLIB,
 };
 
 /// The repository the kit is published on.
@@ -53,6 +54,8 @@ pub const SERVICE_MANAGER: &str = "oneios-init";
 pub const SERVICE_OSLOG: &str = "oneios-oslog";
 /// The on-device Anisette/ADI provider (Stream A), carried when the build made one; consumed by `native.rs`.
 pub const ANISETTE_DAEMON: &str = "oneios-anisetted";
+/// The on-device offline FairPlay IPA decryption daemon (`127.0.0.1:6968`), carried in every kit; consumed by `native.rs`.
+pub const FAIRPLAYD_DAEMON: &str = "oneios-fairplayd";
 /// The licence notice every kit carries.
 pub const KIT_NOTICE: &str = "NOTICE";
 /// Apple's update package the four pinned files are taken from (the reference's `updateURL`).
@@ -135,8 +138,9 @@ pub fn kit_members() -> Vec<Member> {
     }
     members.push(Member { path: SERVICE_MANAGER, required: true, executable: true });
     members.push(Member { path: SERVICE_OSLOG, required: false, executable: true });
-    // The on-device Anisette/ADI + fpdec provider is mandatory in every new kit.
+    // The on-device Anisette/ADI + fpdec provider and the offline FairPlay daemon are mandatory in every new kit.
     members.push(Member { path: ANISETTE_DAEMON, required: true, executable: true });
+    members.push(Member { path: FAIRPLAYD_DAEMON, required: true, executable: true });
     members.push(Member { path: KIT_NOTICE, required: true, executable: false });
     members
 }
@@ -300,8 +304,22 @@ pub fn run(io: &dyn KitIo, opts: &Opts) -> Result<Outcome> {
             // sapd falls back to AOSKit, so the rest of the kit is still worth installing.
             Err(e) => eprintln!("sapd kit-fetch: no arm64 AppleAccount, iCloud sign-in will be refused: {e:#}"),
         }
+        match fetch_fairplay_pair(&opts.out) {
+            Ok(files) => placed.extend(files),
+            Err(e) => eprintln!("sapd kit-fetch: no arm64 FairPlay pair, continuing without it: {e:#}"),
+        }
     }
     Ok(outcome)
+}
+
+fn fetch_fairplay_pair(dir: &Path) -> Result<Vec<Placed>> {
+    let dest = dir.join(FAIRPLAYD_REL);
+    let out = dest.parent().ok_or_else(|| anyhow!("{} has no parent", dest.display()))?.to_path_buf();
+    let fetched = fairplay_fetch::fetch(&fairplay_fetch::Opts { out, ipsw: None, key_cache: None })?;
+    Ok(vec![
+        Placed { path: FAIRPLAYD_REL.to_owned(), sha256: fetched.fairplayd_sha256, bytes: fetched.fairplayd_size },
+        Placed { path: FAIRPLAY_KEXT_REL.to_owned(), sha256: fetched.kext_sha256, bytes: fetched.kext_size },
+    ])
 }
 
 /// The arm64 `AppleAccount` NAC engine beside AOSKit. sapd prefers it: iCloud's sign-in answers AOSKit's
