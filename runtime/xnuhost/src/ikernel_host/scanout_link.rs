@@ -743,8 +743,6 @@ struct CachedBuffer {
     offset: u32,
     /// Kept open until the DRM framebuffer is destroyed (PROTOCOL.md).
     _dmabuf: OwnedFd,
-    stride: u32,
-    offset: u32,
 }
 
 struct ShownFrame {
