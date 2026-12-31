@@ -347,6 +347,8 @@ pub struct Touch {
     /// Protocol A: the frame's contacts are already in `slots` (see `settle`).
     settled: bool,
     records: Vec<u8>,
+    /// Slots whose finger belongs to the on-screen keyboard until it lifts.
+    osk_held: u32,
 }
 
 impl Touch {
@@ -372,6 +374,7 @@ impl Touch {
             contacts: Vec::with_capacity(SLOTS),
             contact: Contact::default(),
             settled: false,
+            osk_held: 0,
             // One time record and at most an up/down pair per slot.
             records: Vec::with_capacity((1 + 2 * SLOTS) * wire::time(0).len()),
         }
@@ -514,11 +517,15 @@ impl Touch {
         }
         let out = &mut self.records;
         out.clear();
+        let held = &mut self.osk_held;
         for (i, s) in self.slots.iter_mut().enumerate() {
             let phase = if s.sent_id >= 0 && s.id < 0 {
                 Phase::Up
             } else if s.sent_id >= 0 && s.id != s.sent_id {
-                if let Some(up) = Self::encode_contact(self.mode, i as u32, Phase::Up, s.sent_xy.0, s.sent_xy.1) {
+                let taken = *held & (1 << i) != 0;
+                *held &= !(1 << i);
+                let old = Self::encode_contact(self.mode, i as u32, Phase::Up, s.sent_xy.0, s.sent_xy.1);
+                if let Some(up) = old.filter(|_| !taken) {
                     if out.is_empty() {
                         out.extend_from_slice(&wire::time(ns));
                     }
@@ -545,6 +552,28 @@ impl Touch {
             if phase == Phase::Down {
                 if let Some(rim) = self.rim {
                     y = rim.snap_y(y);
+                }
+            }
+            if let TouchWireMode::TouchMouse { rotate_deg } = self.mode {
+                if phase == Phase::Down {
+                    let (lx, ly) = rotate_unit_xy(x, y, rotate_deg);
+                    let mut keys = Vec::new();
+                    if super::osk::tap(lx, ly, &mut keys) {
+                        *held |= 1 << i;
+                        if out.is_empty() {
+                            out.extend_from_slice(&wire::time(ns));
+                        }
+                        out.extend_from_slice(&keys);
+                    }
+                }
+                if *held & (1 << i) != 0 {
+                    if phase == Phase::Up {
+                        *held &= !(1 << i);
+                    }
+                    s.sent_id = s.id;
+                    s.sent = (s.x, s.y);
+                    s.sent_xy = (x, y);
+                    continue;
                 }
             }
             if let Some(rec) = Self::encode_contact(self.mode, i as u32, phase, x, y) {

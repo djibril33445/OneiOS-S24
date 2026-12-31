@@ -739,8 +739,12 @@ fn scanout_sched_line(set: Result<(), i32>, got: Option<(u32, i32, u32)>, nice: 
 
 struct CachedBuffer {
     fb: ImportedFb,
+    stride: u32,
+    offset: u32,
     /// Kept open until the DRM framebuffer is destroyed (PROTOCOL.md).
     _dmabuf: OwnedFd,
+    stride: u32,
+    offset: u32,
 }
 
 struct ShownFrame {
@@ -1211,7 +1215,8 @@ impl Connection {
                                 fb.fb_id
                             );
                         }
-                        self.buffers.insert(pkt.buffer, CachedBuffer { fb, _dmabuf: dmabuf });
+                        let (stride, offset) = (pkt.stride, pkt.offset);
+                        self.buffers.insert(pkt.buffer, CachedBuffer { fb, _dmabuf: dmabuf, stride, offset });
                     }
                     Err(e) => {
                         if self.failed_buffers.insert(pkt.buffer) {
@@ -1261,6 +1266,10 @@ impl Connection {
                     self.send_released(pkt.buffer, pkt.seq, 0, fd.as_ref())
                         .map_err(|e| format!("send blanked RELEASED: {e}"))?;
                     return Ok(());
+                }
+                if let Some(b) = self.buffers.get(&pkt.buffer).filter(|b| b.fb.modifier == 0 && transfer == 0) {
+                    let fence = fd.as_ref().map(|f| f.as_raw_fd());
+                    super::osk::paint(b._dmabuf.as_raw_fd(), fence, b.fb.width, b.fb.height, b.stride, b.offset);
                 }
                 // Mailbox: if an older frame is still waiting to commit, skip and release it immediately with its
                 // own acquire fence so the GPU host never overwrites an in-progress draw.
@@ -2652,7 +2661,7 @@ mod tests {
         for id in [1, 2] {
             let dmabuf = dummy_fd();
             let fb = backend.import_buffer(dmabuf.as_raw_fd(), 10, 10, 40, 0, u32::from_le_bytes(*b"AB24"), 0).unwrap();
-            c.buffers.insert(id, CachedBuffer { fb, _dmabuf: dmabuf });
+            c.buffers.insert(id, CachedBuffer { fb, _dmabuf: dmabuf, stride: 0, offset: 0 });
             c.pending = Some(PendingFrame { transfer: 0, buffer: id, seq: id as u32, acquire_fence: None });
             c.try_commit_pending(&mut *backend, true, &mut ready).unwrap();
             if id == 1 {
